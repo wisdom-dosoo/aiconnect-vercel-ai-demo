@@ -1,0 +1,43 @@
+# AI Connect with the Vercel AI SDK — a Next.js demo
+
+A small Next.js (App Router) bookshop chat built on the [Vercel AI SDK](https://ai-sdk.dev), answered through [AI Connect](https://github.com/tensorpass/aiconnect) on **each visitor's own AI account**. The site holds no provider key, has no server route for chat, and pays nothing per answer.
+
+The whole integration is the provider's options — the SDK code around it is unchanged:
+
+```ts
+import { createOpenAI } from '@ai-sdk/openai';
+
+const aiconnect = new AiConnect({ siteKey: process.env.NEXT_PUBLIC_TENSORPASS_SITE_KEY });
+const openai = createOpenAI({ apiKey: aiconnect.sdkOptions.apiKey, fetch: aiconnect.fetch });
+const result = streamText({ model: openai('gpt-4o-mini'), /* …your usual options… */ });
+```
+
+`aiconnect.fetch` sends each SDK request to AI Wallet in the visitor's browser and returns the answer in the SDK's format. The placeholder API key and the model name are never read: the account the visitor picked for this site in the wallet answers, with its own model. Any of the visitor's accounts (ChatGPT, Claude, Gemini, Grok, OpenRouter, API keys…) can answer a request written for any other provider's protocol. The other SDKs — OpenAI, Anthropic, Google Gen AI, LangChain — take the same two options; see the [guide](https://tensorpass.app/docs/guides/existing-sdks).
+
+Two details worth knowing:
+
+- **The session runs in the page**, via `streamText` in a client component — not `useChat`, whose default transport posts to a server route, and a server cannot reach the visitor's wallet. `src/app/page.tsx` streams `result.fullStream` into React state: text deltas append to the answer, tool calls and results show as they happen, Stop aborts the SDK (and with it the wallet's answer).
+- **Tools are ordinary Vercel AI SDK tools.** This demo's one tool, `search_books`, runs in the page over a small in-page catalog (`src/lib/catalog.ts`). A real site serves its tools from an MCP server and reads them with `McpToolSource`, or defines client tools over its own data — the SDK loop is the same. See [Expose your site's tools over MCP](https://tensorpass.app/docs/guides/mcp-tools).
+
+## Run it
+
+Needs Node.js 26 or later.
+
+```bash
+npm install
+npm run dev        # http://localhost:3000
+npm test           # the catalog tool's unit tests
+npm run build      # production build
+```
+
+To answer questions, connect an AI account: install [AI Wallet](https://tensorpass.app/wallet) (Chrome/Edge/Brave/Opera/Firefox extension, or the TensorPass app on iOS/Android) and press **Connect** in the chat, or sign in with OpenRouter / the TensorPass plan from the same window. With a site key (`NEXT_PUBLIC_TENSORPASS_SITE_KEY`, from `npx @tensorpass/aiconnect site-key <your-domain>`), visitors without an account also get 3 free answers in 24 hours.
+
+Then ask it to *"find me a calm book"* — watch it search the catalog before answering.
+
+## Adapt it
+
+- **Your data:** replace `BOOKS` in `src/lib/catalog.ts`, or point the tool's `execute` at your API/MCP server.
+- **Your SDK:** swap `createOpenAI` for `createAnthropic`/`createGoogleGenerativeAI` from `@ai-sdk/*` with the same two options, or pass `aiconnect.sdkOptions` to the OpenAI/Anthropic/GoogleGenAI/LangChain clients directly.
+- **A ready-made interface instead of your own:** `@tensorpass/aiconnect-react` also ships `useAiChat` and the `AiChatPanel`/`AiChatPopup`/`AiChatInline`/`AiChatPage`/`AiSearch` modules, which run the same wallet connection and guards with no SDK of your own.
+
+Built by Wisdom Dosoo (@wisdom-dosoo) as an application piece for TensorPass. AI Connect itself is Apache-2.0 software by TensorPass: https://github.com/tensorpass/aiconnect

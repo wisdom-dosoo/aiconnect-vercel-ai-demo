@@ -1,0 +1,40 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 44rem;
+  padding: 1.5rem 1rem 3rem;
+  line-height: 1.5;
+}
+
+.turn {
+  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  padding: 1rem 0;
+  white-space: pre-wrap;
+}
+
+.tool {
+  font-size: 0.9em;
+  opacity: 0.75;
+}
+
+form {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+input {
+  flex: 1;
+  padding: 0.5rem;
+  font: inherit;
+}
+
+button {
+  padding: 0.5rem 1rem;
+  font: inherit;
+  cursor: pointer;
+}
