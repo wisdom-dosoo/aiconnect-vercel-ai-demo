@@ -17,7 +17,10 @@ const result = streamText({ model: openai('gpt-4o-mini'), /* …your usual optio
 Two details worth knowing:
 
 - **The session runs in the page**, via `streamText` in a client component — not `useChat`, whose default transport posts to a server route, and a server cannot reach the visitor's wallet. `src/app/page.tsx` streams `result.fullStream` into React state: text deltas append to the answer, tool calls and results show as they happen, Stop aborts the SDK (and with it the wallet's answer).
-- **Tools are ordinary Vercel AI SDK tools.** This demo's one tool, `search_books`, runs in the page over a small in-page catalog (`src/lib/catalog.ts`). A real site serves its tools from an MCP server and reads them with `McpToolSource`, or defines client tools over its own data — the SDK loop is the same. See [Expose your site's tools over MCP](https://tensorpass.app/docs/guides/mcp-tools).
+- **Tools are ordinary Vercel AI SDK tools.** This demo's one tool, `search_books`, runs in the page over a small in-page catalog (`src/lib/catalog.ts`), and its results render as book cards under the turn. A real site serves its tools from an MCP server and reads them with `McpToolSource`, or defines client tools over its own data — the SDK loop is the same. See [Expose your site's tools over MCP](https://tensorpass.app/docs/guides/mcp-tools).
+- **The conversation is kept whole.** Each run sends the system instructions, every earlier exchange (questions, answers, tool calls and results, from the SDK's `responseMessages`) and the new question, so follow-ups like *"the second one, cheaper?"* read in context. **New chat** starts over.
+- **Any protocol, the same account.** The switcher above the chat re-runs the same conversation through the OpenAI, Anthropic or Google provider shape (`@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/google`, all with the same two options in `src/lib/ai.ts`). The visitor's wallet account answers every protocol; only the wire format changes.
+- **Failures are the visitor's words.** Errors render through `failureText` from `@tensorpass/aiconnect-react` with the answering account's name, never the developer's error message — and the status line names the account (and model) answering, or how many free answers a site-keyed site has left.
 
 ## Run it
 
@@ -25,10 +28,15 @@ Needs Node.js 26 or later.
 
 ```bash
 npm install
+cp .env.example .env.local   # optional: your site key, see below
 npm run dev        # http://localhost:3000
+npm run lint       # ESLint, the SDK repository's style rules
+npm run typecheck
 npm test           # the catalog tool's unit tests
 npm run build      # production build
 ```
+
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests and the production build on every push and pull request.
 
 To answer questions, connect an AI account: install [AI Wallet](https://tensorpass.app/wallet) (Chrome/Edge/Brave/Opera/Firefox extension, or the TensorPass app on iOS/Android) and press **Connect** in the chat, or sign in with OpenRouter / the TensorPass plan from the same window. With a site key (`NEXT_PUBLIC_TENSORPASS_SITE_KEY`, from `npx @tensorpass/aiconnect site-key <your-domain>`), visitors without an account also get 3 free answers in 24 hours.
 

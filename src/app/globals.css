@@ -38,3 +38,34 @@ button {
   font: inherit;
   cursor: pointer;
 }
+
+.status {
+  opacity: 0.8;
+  font-size: 0.95em;
+}
+
+.choice {
+  padding: 0.25rem 0.6rem;
+  margin-right: 0.4rem;
+}
+
+.choice[aria-pressed="true"] {
+  font-weight: 700;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.6rem;
+  margin: 0.4rem 0 0.8rem;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.7rem;
+  font-size: 0.9em;
+}

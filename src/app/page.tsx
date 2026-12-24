@@ -6,99 +6,97 @@
 // provider's options: apiKey is the placeholder the wallet ignores, and fetch is AiConnect.fetch,
 // which sends each request to the wallet and returns the answer in the SDK's format. The model
 // name is never read either — the visitor's account and the model they picked for this site in
-// AI Wallet answer, whatever the program asks for.
+// AI Wallet answer, whatever the program asks for, on any of the three protocols below.
+//
+// The conversation is kept whole (useBookChat): each run sends the system instructions, every
+// earlier exchange and the new question, so follow-ups read in context. Failures are shown with
+// failureText, the visitor's localized words, never the developer's error message.
 
-import { useCallback, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { createOpenAI } from '@ai-sdk/openai';
-import { jsonSchema, stepCountIs, streamText, tool } from 'ai';
 import { AiConnect } from '@tensorpass/aiconnect';
+import type { ConnectionState } from '@tensorpass/aiconnect';
 import { AiConnectProvider, ConnectButton, useAiConnect } from '@tensorpass/aiconnect-react';
-import { searchBooks } from '../lib/catalog.ts';
+import { PROTOCOLS } from '../lib/ai.ts';
+import type { Protocol } from '../lib/ai.ts';
+import type { Book } from '../lib/catalog.ts';
+import { useBookChat } from '../lib/useBookChat.ts';
+import type { Turn } from '../lib/useBookChat.ts';
 
-const SYSTEM = 'You recommend books from this site\'s catalog. Always search the catalog before recommending.';
-
-interface ToolActivity {
-  id: string;
-  name: string;
-  result: string | null;
+function BookCards({ books }: { books: Book[] }) {
+  return (
+    <div className="cards">
+      {books.map((book) => (
+        <div className="card" key={book.title}>
+          <strong>{book.title}</strong>
+          <span>{book.author} · {book.pages} pages</span>
+          <span>{book.mood}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
-interface Turn {
-  question: string;
-  answer: string;
-  tools: ToolActivity[];
+function TurnArticle({ turn }: { turn: Turn }) {
+  return (
+    <article className="turn">
+      <p><strong>{turn.question}</strong></p>
+      {turn.tools.map((activity) => (
+        <div key={activity.id}>
+          <p className="tool">
+            {activity.name}
+            {activity.result === null ? '…' : activity.books ? '' : `: ${activity.result}`}
+          </p>
+          {activity.books ? <BookCards books={activity.books} /> : null}
+        </div>
+      ))}
+      <p>{turn.answer}</p>
+    </article>
+  );
+}
+
+function ConnectionStatus({ state }: { state: ConnectionState }) {
+  const freeLeft = state.status === 'noWallet' ? (state.free?.left ?? null) : null;
+  const text = state.status === 'connected'
+    ? `Answering with your ${state.providerName} account${state.model ? ` (${state.model})` : ''}.`
+    : freeLeft === null
+      ? null
+      : freeLeft > 0
+        ? `${freeLeft} free answer${freeLeft === 1 ? '' : 's'} left on this site.`
+        : 'The free answers on this site are used up.';
+  return <p className="status" role="status">{text}</p>;
+}
+
+function ProtocolPicker({ protocol, busy, onPick }: {
+  protocol: Protocol;
+  busy: boolean;
+  onPick: (protocol: Protocol) => void;
+}) {
+  return (
+    <p className="status">
+      Protocol:{' '}
+      {PROTOCOLS.map((entry) => (
+        <button
+          key={entry.id}
+          type="button"
+          className="choice"
+          aria-pressed={protocol === entry.id}
+          disabled={busy}
+          onClick={() => onPick(entry.id)}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </p>
+  );
 }
 
 function Chat() {
   const { client, state } = useAiConnect();
-  const abort = useRef<AbortController | null>(null);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [protocol, setProtocol] = useState<Protocol>('openai');
   const [question, setQuestion] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const send = useCallback(async (text: string) => {
-    const prompt = text.trim();
-    if (!prompt || busy) {
-      return;
-    }
-    const controller = new AbortController();
-    abort.current = controller;
-    setBusy(true);
-    setError(null);
-    setTurns((turns) => [...turns, { question: prompt, answer: '', tools: [] }]);
-    const update = (change: (turn: Turn) => Turn) => {
-      setTurns((turns) => [...turns.slice(0, -1), change(turns.at(-1)!)]);
-    };
-    try {
-      const openai = createOpenAI({ apiKey: client.sdkOptions.apiKey, fetch: client.fetch });
-      const result = streamText({
-        model: openai('gpt-4o-mini'),
-        system: SYSTEM,
-        prompt,
-        tools: {
-          search_books: tool({
-            description: 'Find the books of the catalog whose title, author or mood holds the words.',
-            inputSchema: jsonSchema<{ query: string }>({
-              type: 'object',
-              properties: { query: { type: 'string', description: 'Words of a title, an author or a mood' } },
-              required: ['query'],
-              additionalProperties: false,
-            }),
-            execute: ({ query }) => JSON.stringify(searchBooks(query)),
-          }),
-        },
-        stopWhen: stepCountIs(5),
-        abortSignal: controller.signal,
-      });
-      for await (const part of result.fullStream) {
-        if (part.type === 'text-delta') {
-          update((turn) => ({ ...turn, answer: turn.answer + part.text }));
-        } else if (part.type === 'tool-call') {
-          update((turn) => ({
-            ...turn,
-            tools: [...turn.tools, { id: part.toolCallId, name: part.toolName, result: null }],
-          }));
-        } else if (part.type === 'tool-result') {
-          update((turn) => ({
-            ...turn,
-            tools: turn.tools.map((activity) => (activity.id === part.toolCallId
-              ? { ...activity, result: typeof part.output === 'string' ? part.output : JSON.stringify(part.output) }
-              : activity)),
-          }));
-        } else if (part.type === 'error') {
-          throw part.error;
-        }
-      }
-    } catch (reason) {
-      if (!controller.signal.aborted) {
-        setError(reason instanceof Error ? reason.message : String(reason));
-      }
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, client]);
+  const failureAccount = state.status === 'connected' ? state.providerName : 'AI Wallet';
+  const { turns, send, stop, newChat, busy, error } = useBookChat(client, protocol, failureAccount);
 
   const ask = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -113,19 +111,10 @@ function Chat() {
         This chat is the Vercel AI SDK running in your browser. Each answer runs on your own AI
         account through AI Wallet — this site holds no provider key and pays nothing for it.
       </p>
+      <ConnectionStatus state={state} />
+      <ProtocolPicker protocol={protocol} busy={busy} onPick={setProtocol} />
       {state.status !== 'connected' ? <ConnectButton /> : null}
-      {turns.map((turn, index) => (
-        <article className="turn" key={index}>
-          <p><strong>{turn.question}</strong></p>
-          {turn.tools.map((activity) => (
-            <p className="tool" key={activity.id}>
-              {activity.name}
-              {activity.result === null ? '…' : `: ${activity.result}`}
-            </p>
-          ))}
-          <p>{turn.answer}</p>
-        </article>
-      ))}
+      {turns.map((turn, index) => <TurnArticle key={index} turn={turn} />)}
       {error ? <p role="alert">{error}</p> : null}
       <form onSubmit={ask}>
         <input
@@ -135,8 +124,9 @@ function Chat() {
           aria-label="Ask a question"
         />
         {busy
-          ? <button type="button" onClick={() => abort.current?.abort()}>Stop</button>
+          ? <button type="button" onClick={stop}>Stop</button>
           : <button type="submit">Send</button>}
+        <button type="button" disabled={busy || turns.length === 0} onClick={newChat}>New chat</button>
       </form>
     </main>
   );
