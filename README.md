@@ -25,6 +25,11 @@ Two details worth knowing:
 - **Writes wait for the visitor.** `reserve_book` never runs silently: its card shows the call and waits for Approve or Decline, in both tool modes (in MCP mode, any tool the server does not annotate `readOnlyHint: true` is gated the same way). A decline goes back to the model as the tool result, so it can say so and carry on.
 - **The wire inspector** (below the chat) logs each request the SDK sends through the wallet, each response status, and each tool call — the protocol translation, made visible.
 - **Five languages, right to left included.** The language switcher drives the connect window, the failure texts and this page's direction through the provider's locale; the `--aic-*` design tokens carry the theme (light and dark) for the page's own parts.
+- **The conversation survives a reload — for its own account only.** Finished exchanges are kept in the tab's `sessionStorage` under the account and sign-in that answered them; another account (or a signed-out page) forgets the record instead of sending one visitor's conversation to the next visitor's model. **New chat** forgets it at once.
+- **Attachments** — images, PDFs and text files ride with the question as model content parts (5 MB per file, prepared in `src/lib/attachments.ts`); a model that reads images sees them, others read the file's name and text stand-ins.
+- **A structured recommendation card** — under any turn whose search gave books, *Recommend one* runs a schema-constrained `generateObject` on the same wallet session and renders the pick as a card; the pick is checked against the search results before it renders, so it can only name a book the catalog search actually gave.
+- **Production security headers** — `next.config.ts` sends a Content-Security-Policy whose `connect-src` names every browser-called address (this origin, `openrouter.ai`, `plan.tensorpass.app`, and the TensorPass app's loopback ports from `LOCAL_CONNECT_SOURCES`, each port listed alone) plus `nosniff`; development keeps only `nosniff` so Next's tooling is unaffected.
+- **Accessible by default** — the conversation is a polite live region, the approval card takes focus when it appears, focus returns to the question box when an answer ends, and `prefers-reduced-motion` disables animation. Playwright smoke tests (`e2e/`) cover the pickers, RTL switch, MCP mode and inspector in CI.
 
 ## Run it
 
@@ -37,9 +42,12 @@ npm run dev        # http://localhost:3000
 npm run mcp        # optional: the bookshop MCP server on http://127.0.0.1:8787/mcp (second terminal)
 npm run lint       # ESLint, the SDK repository's style rules
 npm run typecheck
-npm test           # catalog unit tests + the MCP server over HTTP
+npm test           # catalog, store, attachment and recommendation unit tests + the MCP server over HTTP
 npm run build      # production build
+npm run test:e2e   # Playwright smoke tests of the built page (install Chromium once: npx playwright install chromium)
 ```
+
+Fixes in either this repository or upstream are reported in the letter format described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests and the production build on every push and pull request.
 

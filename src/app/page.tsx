@@ -13,8 +13,8 @@
 // conversation is kept whole (useBookChat), failures are the visitor's localized words
 // (failureText), and the wire inspector shows each request the SDK sends through the wallet.
 
-import { useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
 import { AiConnect, McpToolSource } from '@tensorpass/aiconnect';
 import type { ConnectionState } from '@tensorpass/aiconnect';
 import { AiConnectProvider, ConnectButton, useAiConnect } from '@tensorpass/aiconnect-react';
@@ -22,6 +22,8 @@ import type { Locale } from '@tensorpass/aiconnect-react';
 import { PROTOCOLS } from '../lib/ai.ts';
 import type { Protocol, ToolMode } from '../lib/ai.ts';
 import type { Book } from '../lib/catalog.ts';
+import { prepareAttachment } from '../lib/attachments.ts';
+import type { PreparedAttachment } from '../lib/attachments.ts';
 import { useBookChat } from '../lib/useBookChat.ts';
 import type { PendingApproval, Turn } from '../lib/useBookChat.ts';
 
@@ -49,10 +51,16 @@ function BookCards({ books }: { books: Book[] }) {
   );
 }
 
-function TurnArticle({ turn }: { turn: Turn }) {
+function TurnArticle({ turn, index, onRecommend }: {
+  turn: Turn;
+  index: number;
+  onRecommend: (index: number) => void;
+}) {
+  const searched = turn.tools.some((activity) => activity.books);
   return (
     <article className="turn">
       <p><strong>{turn.question}</strong></p>
+      {turn.attachments.length > 0 ? <p className="tool">Attached: {turn.attachments.join(', ')}</p> : null}
       {turn.tools.map((activity) => (
         <div key={activity.id}>
           <p className="tool">
@@ -63,6 +71,22 @@ function TurnArticle({ turn }: { turn: Turn }) {
         </div>
       ))}
       <p>{turn.answer}</p>
+      {turn.recommendation ? (
+        <div className="card recommendation">
+          <strong>Top pick: {turn.recommendation.title}</strong>
+          <span>{turn.recommendation.author}</span>
+          <span>{turn.recommendation.reason}</span>
+        </div>
+      ) : searched ? (
+        <button
+          type="button"
+          className="choice"
+          disabled={turn.recommending}
+          onClick={() => onRecommend(index)}
+        >
+          {turn.recommending ? 'Choosing…' : 'Recommend one from these results'}
+        </button>
+      ) : null}
     </article>
   );
 }
@@ -162,6 +186,44 @@ function ToolModePicker({ kind, url, busy, onKind, onUrl }: {
   );
 }
 
+function AttachmentBar({ attachments, onAttach, onRemove }: {
+  attachments: PreparedAttachment[];
+  onAttach: (event: ChangeEvent<HTMLInputElement>) => void;
+  onRemove: (at: number) => void;
+}) {
+  return (
+    <>
+      {attachments.length > 0 ? (
+        <p className="status">
+          Attachments:{' '}
+          {attachments.map((attachment, at) => (
+            <span key={`${attachment.name}-${at}`}>
+              <button
+                type="button"
+                className="choice"
+                aria-label={`Remove ${attachment.name}`}
+                onClick={() => onRemove(at)}
+              >
+                {attachment.name} ×
+              </button>{' '}
+            </span>
+          ))}
+        </p>
+      ) : null}
+      <label className="choice">
+        Attach{' '}
+        <input
+          type="file"
+          multiple
+          accept="image/*,application/pdf,.txt,.md,text/plain"
+          aria-label="Attach image, PDF or text files"
+          onChange={onAttach}
+        />
+      </label>
+    </>
+  );
+}
+
 function ApprovalCard({ pending, onApprove, onDecline }: {
   pending: PendingApproval;
   onApprove: () => void;
@@ -172,7 +234,7 @@ function ApprovalCard({ pending, onApprove, onDecline }: {
       <p>
         <strong>{pending.name}</strong> — {pending.args}
       </p>
-      <button type="button" className="primary" onClick={onApprove}>Approve</button>{' '}
+      <button type="button" className="primary" autoFocus onClick={onApprove}>Approve</button>{' '}
       <button type="button" onClick={onDecline}>Decline</button>
     </div>
   );
@@ -213,13 +275,44 @@ function Chat({ locale, onLocale }: { locale: Locale; onLocale: (locale: Locale)
     [mcpKind, mcpUrl],
   );
   const failureAccount = state.status === 'connected' ? state.providerName : 'AI Wallet';
-  const chat = useBookChat({ client, protocol, mode, locale, failureAccount });
-  const { turns, send, stop, newChat, busy, error, pending, approve, decline, wire, clearWire } = chat;
+  const ownerKey = state.status === 'connected'
+    ? `connected:${state.account ?? state.providerName}:${state.signInId ?? ''}`
+    : null;
+  const chat = useBookChat({ client, protocol, mode, locale, failureAccount, ownerKey });
+  const {
+    turns, send, stop, newChat, busy, error, recommend,
+    pending, approve, decline, wire, clearWire,
+  } = chat;
+  const [attachments, setAttachments] = useState<PreparedAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const wasBusy = useRef(false);
+
+  // Return focus to the question box when an answer ends, so the next question needs no hunt.
+  useEffect(() => {
+    if (wasBusy.current && !busy) {
+      inputRef.current?.focus();
+    }
+    wasBusy.current = busy;
+  }, [busy]);
+
+  const attach = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = '';
+    setAttachError(null);
+    try {
+      const prepared = await Promise.all(files.map((file) => prepareAttachment(file)));
+      setAttachments((current) => [...current, ...prepared]);
+    } catch (reason) {
+      setAttachError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
 
   const ask = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    void send(question);
+    void send(question, attachments);
     setQuestion('');
+    setAttachments([]);
   };
 
   return (
@@ -234,11 +327,22 @@ function Chat({ locale, onLocale }: { locale: Locale; onLocale: (locale: Locale)
       <LocalePicker locale={locale} onPick={onLocale} />
       <ToolModePicker kind={mcpKind} url={mcpUrl} busy={busy} onKind={setMcpKind} onUrl={setMcpUrl} />
       {state.status !== 'connected' ? <ConnectButton /> : null}
-      {turns.map((turn, index) => <TurnArticle key={index} turn={turn} />)}
+      <div aria-live="polite" aria-label="Conversation">
+        {turns.map((turn, index) => (
+          <TurnArticle key={index} turn={turn} index={index} onRecommend={recommend} />
+        ))}
+      </div>
       {pending ? <ApprovalCard pending={pending} onApprove={approve} onDecline={decline} /> : null}
       {error ? <p role="alert">{error}</p> : null}
+      {attachError ? <p role="alert">{attachError}</p> : null}
+      <AttachmentBar
+        attachments={attachments}
+        onAttach={attach}
+        onRemove={(at) => setAttachments((current) => current.filter((_, i) => i !== at))}
+      />
       <form onSubmit={ask}>
         <input
+          ref={inputRef}
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
           placeholder="A calm book for tonight?"

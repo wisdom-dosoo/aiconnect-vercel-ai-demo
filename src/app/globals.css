@@ -87,6 +87,20 @@ button.primary {
   margin: 1rem 0;
 }
 
+.recommendation {
+  border-color: var(--aic-accent, currentColor);
+  margin-top: 0.6rem;
+  max-width: 24rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .wire {
   font-family: ui-monospace, monospace;
   font-size: 0.8em;
