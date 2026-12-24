@@ -21,6 +21,10 @@ Two details worth knowing:
 - **The conversation is kept whole.** Each run sends the system instructions, every earlier exchange (questions, answers, tool calls and results, from the SDK's `responseMessages`) and the new question, so follow-ups like *"the second one, cheaper?"* read in context. **New chat** starts over.
 - **Any protocol, the same account.** The switcher above the chat re-runs the same conversation through the OpenAI, Anthropic or Google provider shape (`@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/google`, all with the same two options in `src/lib/ai.ts`). The visitor's wallet account answers every protocol; only the wire format changes.
 - **Failures are the visitor's words.** Errors render through `failureText` from `@tensorpass/aiconnect-react` with the answering account's name, never the developer's error message — and the status line names the account (and model) answering, or how many free answers a site-keyed site has left.
+- **Tools from an MCP server, behind the same loop.** Switch **Tools** to *MCP server* and the same chat reads `search_books`, `get_book` and `reserve_book` from the standalone server in `mcp-server/` (`npm run mcp`, stateless Streamable HTTP) through `McpToolSource`. Try it: start the MCP server in a second terminal, pick *MCP server*, and ask the same questions.
+- **Writes wait for the visitor.** `reserve_book` never runs silently: its card shows the call and waits for Approve or Decline, in both tool modes (in MCP mode, any tool the server does not annotate `readOnlyHint: true` is gated the same way). A decline goes back to the model as the tool result, so it can say so and carry on.
+- **The wire inspector** (below the chat) logs each request the SDK sends through the wallet, each response status, and each tool call — the protocol translation, made visible.
+- **Five languages, right to left included.** The language switcher drives the connect window, the failure texts and this page's direction through the provider's locale; the `--aic-*` design tokens carry the theme (light and dark) for the page's own parts.
 
 ## Run it
 
@@ -30,9 +34,10 @@ Needs Node.js 26 or later.
 npm install
 cp .env.example .env.local   # optional: your site key, see below
 npm run dev        # http://localhost:3000
+npm run mcp        # optional: the bookshop MCP server on http://127.0.0.1:8787/mcp (second terminal)
 npm run lint       # ESLint, the SDK repository's style rules
 npm run typecheck
-npm test           # the catalog tool's unit tests
+npm test           # catalog unit tests + the MCP server over HTTP
 npm run build      # production build
 ```
 

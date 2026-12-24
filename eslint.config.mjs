@@ -29,4 +29,16 @@ export default tseslint.config(
     plugins: { 'react-hooks': reactHooks },
     rules: { ...reactHooks.configs.recommended.rules, ...STYLE_RULES },
   },
+  {
+    // The MCP server and its test run in Node.
+    files: ['**/*.mjs'],
+    languageOptions: {
+      globals: {
+        process: 'readonly', console: 'readonly', fetch: 'readonly',
+        URL: 'readonly', URLSearchParams: 'readonly', Buffer: 'readonly',
+        setTimeout: 'readonly', clearTimeout: 'readonly',
+      },
+    },
+    rules: STYLE_RULES,
+  },
 );

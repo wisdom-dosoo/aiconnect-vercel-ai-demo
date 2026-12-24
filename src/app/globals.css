@@ -1,6 +1,10 @@
 :root {
+  /* The --aic-* design tokens (@tensorpass/aiconnect-design) carry the theme; a site overrides
+     these variables in its own stylesheet loaded after this one. */
   color-scheme: light dark;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: var(--aic-font, system-ui, -apple-system, "Segoe UI", sans-serif);
+  background: var(--aic-surface, Canvas);
+  color: var(--aic-ink, CanvasText);
 }
 
 body {
@@ -64,8 +68,33 @@ button {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 0.5rem;
+  border: 1px solid var(--aic-border, color-mix(in srgb, currentColor 25%, transparent));
+  border-radius: var(--aic-radius, 0.5rem);
   padding: 0.6rem 0.7rem;
   font-size: 0.9em;
+}
+
+button.primary {
+  background: var(--aic-accent, ButtonFace);
+  color: var(--aic-accent-ink, ButtonText);
+  border: 1px solid transparent;
+}
+
+.approval {
+  border: 1px solid var(--aic-border, currentColor);
+  border-radius: var(--aic-radius, 0.5rem);
+  padding: 0.8rem 1rem;
+  margin: 1rem 0;
+}
+
+.wire {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8em;
+  max-height: 12rem;
+  overflow: auto;
+  border: 1px solid var(--aic-border, color-mix(in srgb, currentColor 25%, transparent));
+  border-radius: var(--aic-radius, 0.5rem);
+  padding: 0.7rem;
+  white-space: pre-wrap;
+  word-break: break-all;
 }

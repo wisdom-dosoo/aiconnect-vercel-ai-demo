@@ -28,3 +28,22 @@ export function searchBooks(query: string): Book[] {
     return words.every((word) => haystack.includes(word));
   });
 }
+
+export interface Reservation {
+  status: 'reserved' | 'already-reserved' | 'unknown-title';
+  title: string;
+  pickup?: string;
+}
+
+/** Reserves a book by its exact title on the caller's shelf, as a write the visitor approves first. */
+export function reserveBook(title: string, shelf: Set<string>): Reservation {
+  const book = BOOKS.find((candidate) => candidate.title.toLowerCase() === title.trim().toLowerCase());
+  if (!book) {
+    return { status: 'unknown-title', title };
+  }
+  if (shelf.has(book.title)) {
+    return { status: 'already-reserved', title: book.title, pickup: 'front desk' };
+  }
+  shelf.add(book.title);
+  return { status: 'reserved', title: book.title, pickup: 'front desk' };
+}

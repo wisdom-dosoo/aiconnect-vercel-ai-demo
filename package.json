@@ -10,12 +10,14 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"src/**/*.test.ts\""
+    "test": "node --test \"src/**/*.test.ts\" \"mcp-server/*.test.mjs\"",
+    "mcp": "node mcp-server/server.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.128",
     "@ai-sdk/google": "^4.0.149",
     "@ai-sdk/openai": "^4.0.111",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@tensorpass/aiconnect": "^0.1.27",
     "@tensorpass/aiconnect-react": "^0.1.27",
     "ai": "^7.0.165",

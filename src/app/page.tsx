@@ -8,20 +8,32 @@
 // name is never read either — the visitor's account and the model they picked for this site in
 // AI Wallet answer, whatever the program asks for, on any of the three protocols below.
 //
-// The conversation is kept whole (useBookChat): each run sends the system instructions, every
-// earlier exchange and the new question, so follow-ups read in context. Failures are shown with
-// failureText, the visitor's localized words, never the developer's error message.
+// Tools run from the catalog in the page or from the bookshop's MCP server (npm run mcp), behind
+// the same loop; reserve_book, the write, waits on the visitor's approval card either way. The
+// conversation is kept whole (useBookChat), failures are the visitor's localized words
+// (failureText), and the wire inspector shows each request the SDK sends through the wallet.
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { AiConnect } from '@tensorpass/aiconnect';
+import { AiConnect, McpToolSource } from '@tensorpass/aiconnect';
 import type { ConnectionState } from '@tensorpass/aiconnect';
 import { AiConnectProvider, ConnectButton, useAiConnect } from '@tensorpass/aiconnect-react';
+import type { Locale } from '@tensorpass/aiconnect-react';
 import { PROTOCOLS } from '../lib/ai.ts';
-import type { Protocol } from '../lib/ai.ts';
+import type { Protocol, ToolMode } from '../lib/ai.ts';
 import type { Book } from '../lib/catalog.ts';
 import { useBookChat } from '../lib/useBookChat.ts';
-import type { Turn } from '../lib/useBookChat.ts';
+import type { PendingApproval, Turn } from '../lib/useBookChat.ts';
+
+const LOCALES: { id: Locale; label: string }[] = [
+  { id: 'en', label: 'English' },
+  { id: 'fr', label: 'Français' },
+  { id: 'he', label: 'עברית' },
+  { id: 'ar', label: 'العربية' },
+  { id: 'zh', label: '中文' },
+];
+
+const DEFAULT_MCP_URL = 'http://127.0.0.1:8787/mcp';
 
 function BookCards({ books }: { books: Book[] }) {
   return (
@@ -91,12 +103,118 @@ function ProtocolPicker({ protocol, busy, onPick }: {
   );
 }
 
-function Chat() {
+function LocalePicker({ locale, onPick }: { locale: Locale; onPick: (locale: Locale) => void }) {
+  return (
+    <p className="status">
+      Language:{' '}
+      {LOCALES.map((entry) => (
+        <button
+          key={entry.id}
+          type="button"
+          className="choice"
+          aria-pressed={locale === entry.id}
+          onClick={() => onPick(entry.id)}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </p>
+  );
+}
+
+function ToolModePicker({ kind, url, busy, onKind, onUrl }: {
+  kind: 'page' | 'mcp';
+  url: string;
+  busy: boolean;
+  onKind: (kind: 'page' | 'mcp') => void;
+  onUrl: (url: string) => void;
+}) {
+  return (
+    <p className="status">
+      Tools:{' '}
+      <button
+        type="button"
+        className="choice"
+        aria-pressed={kind === 'page'}
+        disabled={busy}
+        onClick={() => onKind('page')}
+      >
+        In this page
+      </button>
+      <button
+        type="button"
+        className="choice"
+        aria-pressed={kind === 'mcp'}
+        disabled={busy}
+        onClick={() => onKind('mcp')}
+      >
+        MCP server
+      </button>
+      {kind === 'mcp' ? (
+        <input
+          value={url}
+          onChange={(event) => onUrl(event.target.value)}
+          aria-label="MCP server address"
+          size={28}
+        />
+      ) : null}
+    </p>
+  );
+}
+
+function ApprovalCard({ pending, onApprove, onDecline }: {
+  pending: PendingApproval;
+  onApprove: () => void;
+  onDecline: () => void;
+}) {
+  return (
+    <div className="approval" role="alertdialog" aria-label={`Approve ${pending.name}`}>
+      <p>
+        <strong>{pending.name}</strong> — {pending.args}
+      </p>
+      <button type="button" className="primary" onClick={onApprove}>Approve</button>{' '}
+      <button type="button" onClick={onDecline}>Decline</button>
+    </div>
+  );
+}
+
+function WireInspector({ lines, onClear }: { lines: string[]; onClear: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <p className="status">
+        <button
+          type="button"
+          className="choice"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          Wire inspector ({lines.length})
+        </button>{' '}
+        {open && lines.length > 0
+          ? <button type="button" className="choice" onClick={onClear}>Clear</button>
+          : null}
+      </p>
+      {open ? <pre className="wire">{lines.length > 0 ? lines.join('\n') : 'No requests yet.'}</pre> : null}
+    </div>
+  );
+}
+
+function Chat({ locale, onLocale }: { locale: Locale; onLocale: (locale: Locale) => void }) {
   const { client, state } = useAiConnect();
   const [protocol, setProtocol] = useState<Protocol>('openai');
   const [question, setQuestion] = useState('');
+  const [mcpKind, setMcpKind] = useState<'page' | 'mcp'>('page');
+  const [mcpUrl, setMcpUrl] = useState(DEFAULT_MCP_URL);
+  const mode: ToolMode = useMemo(
+    () => (mcpKind === 'mcp'
+      ? { kind: 'mcp', source: new McpToolSource(mcpUrl, 'Bookshop') }
+      : { kind: 'page' }),
+    [mcpKind, mcpUrl],
+  );
   const failureAccount = state.status === 'connected' ? state.providerName : 'AI Wallet';
-  const { turns, send, stop, newChat, busy, error } = useBookChat(client, protocol, failureAccount);
+  const chat = useBookChat({ client, protocol, mode, locale, failureAccount });
+  const { turns, send, stop, newChat, busy, error, pending, approve, decline, wire, clearWire } = chat;
 
   const ask = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -105,7 +223,7 @@ function Chat() {
   };
 
   return (
-    <main>
+    <main dir={locale === 'he' || locale === 'ar' ? 'rtl' : 'ltr'} lang={locale}>
       <h1>Bookshop assistant</h1>
       <p>
         This chat is the Vercel AI SDK running in your browser. Each answer runs on your own AI
@@ -113,8 +231,11 @@ function Chat() {
       </p>
       <ConnectionStatus state={state} />
       <ProtocolPicker protocol={protocol} busy={busy} onPick={setProtocol} />
+      <LocalePicker locale={locale} onPick={onLocale} />
+      <ToolModePicker kind={mcpKind} url={mcpUrl} busy={busy} onKind={setMcpKind} onUrl={setMcpUrl} />
       {state.status !== 'connected' ? <ConnectButton /> : null}
       {turns.map((turn, index) => <TurnArticle key={index} turn={turn} />)}
+      {pending ? <ApprovalCard pending={pending} onApprove={approve} onDecline={decline} /> : null}
       {error ? <p role="alert">{error}</p> : null}
       <form onSubmit={ask}>
         <input
@@ -125,9 +246,10 @@ function Chat() {
         />
         {busy
           ? <button type="button" onClick={stop}>Stop</button>
-          : <button type="submit">Send</button>}
+          : <button type="submit" className="primary">Send</button>}
         <button type="button" disabled={busy || turns.length === 0} onClick={newChat}>New chat</button>
       </form>
+      <WireInspector lines={wire} onClear={clearWire} />
     </main>
   );
 }
@@ -138,9 +260,10 @@ export default function Page() {
   const [client] = useState(() => new AiConnect({
     siteKey: process.env.NEXT_PUBLIC_TENSORPASS_SITE_KEY,
   }));
+  const [locale, setLocale] = useState<Locale>('en');
   return (
-    <AiConnectProvider client={client} locale="en">
-      <Chat />
+    <AiConnectProvider client={client} locale={locale}>
+      <Chat locale={locale} onLocale={setLocale} />
     </AiConnectProvider>
   );
 }
