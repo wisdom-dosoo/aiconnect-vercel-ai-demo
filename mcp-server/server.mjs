@@ -1,17 +1,19 @@
 // The bookshop's MCP server, served standalone over Streamable HTTP, statelessly (one server and
 // transport per request, the pattern the SDK demo uses). Three tools: search_books and get_book
 // only read; reserve_book writes, and says so with readOnlyHint false, so a client can gate it
-// behind the visitor's approval. The catalog mirrors src/lib/catalog.ts — a real site serves its
-// own data from here instead.
+// behind the visitor's approval.
 //
-// Run it: npm run mcp   (PORT and ALLOWED_ORIGIN override the defaults below)
+// Production: set DATA_SOURCE_URL to an endpoint that returns { books: Book[] } and reserves via
+// POST /reserve with { title }. Otherwise the built-in in-memory catalog is used (demo only).
+//
+// Run it: PORT=8787 ALLOWED_ORIGIN=https://your-site.com DATA_SOURCE_URL=https://api.your-site.com npm run mcp
 
 import { createServer } from 'node:http';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
-const BOOKS = [
+const DEFAULT_BOOKS = [
   { title: 'Piranesi', author: 'Susanna Clarke', pages: 272, mood: 'calm, dreamlike' },
   { title: 'Gilead', author: 'Marilynne Robinson', pages: 247, mood: 'quiet, reflective' },
   { title: 'The Left Hand of Darkness', author: 'Ursula K. Le Guin', pages: 286, mood: 'thoughtful, cold' },
@@ -22,24 +24,70 @@ const BOOKS = [
   { title: 'Klara and the Sun', author: 'Kazuo Ishiguro', pages: 303, mood: 'tender, melancholy' },
 ];
 
+const dataSourceUrl = process.env.DATA_SOURCE_URL || null;
 const shelf = new Set();
+
+let books = [...DEFAULT_BOOKS];
+
+async function refreshBooks() {
+  if (!dataSourceUrl) {
+    return;
+  }
+  try {
+    const response = await fetch(`${dataSourceUrl}/books`, {
+      headers: { accept: 'application/json' },
+    });
+    if (!response.ok) {
+      console.warn(`MCP data source returned ${response.status}; keeping cached catalog`);
+      return;
+    }
+    const payload = await response.json();
+    if (Array.isArray(payload.books)) {
+      books = payload.books;
+      console.log(`MCP catalog refreshed with ${books.length} books from ${dataSourceUrl}`);
+    }
+  } catch (reason) {
+    console.warn(`MCP data source unavailable (${reason.message}); keeping cached catalog`);
+  }
+}
 
 function searchBooks(query) {
   const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  return BOOKS.filter((book) => {
+  return books.filter((book) => {
     const haystack = `${book.title} ${book.author} ${book.mood}`.toLowerCase();
     return words.every((word) => haystack.includes(word));
   });
 }
 
-function reserveBook(title) {
-  const book = BOOKS.find((candidate) => candidate.title.toLowerCase() === String(title).trim().toLowerCase());
+async function reserveBook(title) {
+  const wanted = String(title).trim().toLowerCase();
+  const book = books.find((candidate) => candidate.title.toLowerCase() === wanted);
   if (!book) {
     return { status: 'unknown-title', title };
   }
   if (shelf.has(book.title)) {
     return { status: 'already-reserved', title: book.title, pickup: 'front desk' };
   }
+
+  if (dataSourceUrl) {
+    try {
+      const response = await fetch(`${dataSourceUrl}/reserve`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title: book.title }),
+      });
+      if (!response.ok) {
+        return { status: 'unknown-title', title: book.title };
+      }
+      const result = await response.json();
+      if (result.status === 'already-reserved') {
+        return { status: 'already-reserved', title: book.title, pickup: 'front desk' };
+      }
+    } catch (reason) {
+      console.warn(`MCP reserve failed (${reason.message}); falling back to in-memory shelf`);
+    }
+  }
+
   shelf.add(book.title);
   return { status: 'reserved', title: book.title, pickup: 'front desk' };
 }
@@ -91,13 +139,14 @@ function bookServer() {
     }
     if (params.name === 'get_book') {
       const wanted = String(args.title).trim().toLowerCase();
-      const book = BOOKS.find((candidate) => candidate.title.toLowerCase() === wanted);
+      const book = books.find((candidate) => candidate.title.toLowerCase() === wanted);
       return book
         ? textResult(book)
         : { isError: true, content: [{ type: 'text', text: `Unknown title ${args.title}` }] };
     }
     if (params.name === 'reserve_book') {
-      return textResult(reserveBook(args.title));
+      const result = await reserveBook(args.title);
+      return textResult(result);
     }
     return { isError: true, content: [{ type: 'text', text: `Unknown tool ${params.name}` }] };
   });
@@ -160,7 +209,21 @@ const httpServer = createServer(async (request, response) => {
 });
 
 const port = Number(process.env.PORT ?? 8787);
-httpServer.listen(port, '127.0.0.1', () => {
-  const address = httpServer.address();
-  console.log(`bookshop MCP server listening on http://127.0.0.1:${address.port}/mcp`);
-});
+
+async function start() {
+  await refreshBooks();
+  httpServer.listen(port, '127.0.0.1', () => {
+    const address = httpServer.address();
+    console.log(`bookshop MCP server listening on http://127.0.0.1:${address.port}/mcp`);
+  });
+}
+
+const signals = ['SIGINT', 'SIGTERM'];
+for (const signal of signals) {
+  process.on(signal, () => {
+    console.log(`received ${signal}, shutting down MCP server`);
+    httpServer.close(() => process.exit(0));
+  });
+}
+
+start();
